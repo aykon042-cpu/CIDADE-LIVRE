@@ -1,13 +1,30 @@
-name: Android APK
+name: NEXUS Android and Backend CI
 on:
   workflow_dispatch:
   push:
     branches: [nexus-jarvis-rebuild]
-    paths: ["android/**", ".github/workflows/android-apk.yml"]
+    paths: ["android/**", "backend/**", "docs/**", "README.md", ".github/workflows/android-apk.yml"]
 permissions:
   contents: read
 jobs:
-  build:
+  backend-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install backend dependencies
+        working-directory: backend
+        run: pip install -r requirements.txt
+      - name: Run memory regression tests
+        working-directory: backend
+        run: python -m unittest discover -s tests -v
+      - name: Compile backend modules
+        working-directory: backend
+        run: python -m py_compile main.py memory_store.py
+  android-debug:
+    needs: backend-tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +39,8 @@ jobs:
         working-directory: android
         env:
           NEXUS_CLIENT_TOKEN: ${{ secrets.NEXUS_CLIENT_TOKEN }}
-        run: gradle --no-daemon assembleDebug -PNEXUS_CLIENT_TOKEN="$NEXUS_CLIENT_TOKEN"
+          NEXUS_API_URL: ${{ secrets.NEXUS_API_URL }}
+        run: gradle --no-daemon assembleDebug -PNEXUS_CLIENT_TOKEN="$NEXUS_CLIENT_TOKEN" -PNEXUS_API_URL="$NEXUS_API_URL"
       - uses: actions/upload-artifact@v4
         with:
           name: NEXUS-debug-apk

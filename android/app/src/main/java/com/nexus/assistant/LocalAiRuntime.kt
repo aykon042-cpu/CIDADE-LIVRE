@@ -7,6 +7,9 @@ import com.google.ai.edge.litertlm.EngineConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -16,6 +19,8 @@ object LocalAiRuntime {
     private const val MODEL_URL = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B.litertlm"
     private var engine: Engine? = null
     private var conversation: com.google.ai.edge.litertlm.Conversation? = null
+    private val engineMutex = Mutex()
+    private val inferenceMutex = Mutex()
     fun modelFile(context: Context) = File(File(context.filesDir, "models").apply { mkdirs() }, MODEL_NAME)
     fun isModelReady(context: Context) = modelFile(context).let { it.exists() && it.length() > 500_000_000L }
 
@@ -48,17 +53,41 @@ object LocalAiRuntime {
         finally { connection?.disconnect() }
     }
 
-    suspend fun answer(context: Context, prompt: String): String = withContext(Dispatchers.IO) {
-        check(isModelReady(context)) { "Baixe primeiro o modelo local (aproximadamente 586 MB)." }
-        if (engine == null) {
-            val created = Engine(EngineConfig(modelPath = modelFile(context).absolutePath,
-                backend = Backend.CPU(), cacheDir = context.cacheDir.absolutePath))
-            created.initialize(); engine = created; conversation = created.createConversation()
+    suspend fun answer(context: Context, prompt: String): String = withTimeout(180_000L) {
+        inferenceMutex.withLock {
+            withContext(Dispatchers.IO) {
+                check(isModelReady(context)) { "Modelo local não encontrado ou incompleto. Baixe novamente." }
+                engineMutex.withLock {
+                    if (engine == null || conversation == null) {
+                        val created = Engine(EngineConfig(
+                            modelPath = modelFile(context).absolutePath,
+                            backend = Backend.CPU(),
+                            cacheDir = context.cacheDir.absolutePath
+                        ))
+                        try {
+                            created.initialize()
+                            engine = created
+                            conversation = created.createConversation()
+                        } catch (e: Exception) {
+                            try { created.close() } catch (_: Exception) {}
+                            throw IllegalStateException("Falha ao inicializar Qwen3: ${e.message ?: e.javaClass.simpleName}", e)
+                        }
+                    }
+                }
+                val result = StringBuilder()
+                try {
+                    val activeConversation = conversation ?: error("Conversa local não foi criada.")
+                    activeConversation.sendMessageAsync(prompt).collect { chunk ->
+                        result.append(chunk.toString())
+                    }
+                } catch (e: Exception) {
+                    throw IllegalStateException("Falha na geração local: ${e.message ?: e.javaClass.simpleName}", e)
+                }
+                result.toString().trim().ifBlank {
+                    "O modelo terminou sem gerar texto. Tente uma pergunta mais curta."
+                }
+            }
         }
-        val result = StringBuilder()
-        (conversation ?: error("Motor local indisponível."))
-            .sendMessageAsync(prompt).collect { result.append(it.toString()) }
-        result.toString().ifBlank { "O modelo local não retornou texto." }
     }
 
     fun close() {

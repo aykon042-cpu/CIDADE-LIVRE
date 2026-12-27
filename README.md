@@ -46,3 +46,6 @@ Cadastre os secrets `NEXUS_API_URL` (URL HTTPS do backend) e `NEXUS_CLIENT_TOKEN
 - SQLite só é persistente se o caminho estiver em disco persistente. O filesystem gratuito de muitos hosts é efêmero.
 - Câmera, visão, automações e ações no sistema Android ainda não foram implementadas; não há permissões excessivas solicitadas.
 - Veja `backend/README.md` e `docs/ANDROID_SECURITY_AND_ROADMAP.md`.
+
+
+NEXUS local AI build: LiteRT-LM integration is under CI validation.

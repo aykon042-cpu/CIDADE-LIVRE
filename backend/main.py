@@ -32,10 +32,12 @@ RATE_WINDOW = 60
 
 def authorize_and_limit(request: FastAPIRequest, supplied_token: str | None):
     expected = os.getenv("NEXUS_CLIENT_TOKEN", "").strip()
-    if not expected:
-        raise HTTPException(status_code=503, detail="Gateway ainda não foi configurado.")
-    if not supplied_token or not hmac.compare_digest(supplied_token, expected):
-        raise HTTPException(status_code=401, detail="Acesso não autorizado.")
+    public_client = os.getenv("NEXUS_ALLOW_PUBLIC_CLIENT", "false").strip().lower() == "true"
+    if not public_client:
+        if not expected:
+            raise HTTPException(status_code=503, detail="Gateway ainda não foi configurado.")
+        if not supplied_token or not hmac.compare_digest(supplied_token, expected):
+            raise HTTPException(status_code=401, detail="Acesso não autorizado.")
     ip = request.client.host if request.client else "unknown"
     now = time.monotonic()
     bucket = _requests[ip]

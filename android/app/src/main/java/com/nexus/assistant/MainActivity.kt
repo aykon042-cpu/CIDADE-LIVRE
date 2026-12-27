@@ -138,7 +138,7 @@ private fun NexusScreen() {
                             Text("MOTOR", color = Color.LightGray, fontSize = 10.sp)
                             Spacer(Modifier.width(7.dp))
                             AssistChip(
-                                onClick = { provider = when (provider) { "auto" -> "gemini"; "gemini" -> "openai"; else -> "auto" } },
+                                onClick = { provider = when (provider) { "auto" -> "openjarvis"; "openjarvis" -> "gemini"; "gemini" -> "openai"; else -> "auto" } },
                                 label = { Text(provider.uppercase(), fontSize = 10.sp) }
                             )
                         }

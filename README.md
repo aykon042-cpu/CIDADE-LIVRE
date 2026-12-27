@@ -7,9 +7,12 @@ Aplicativo Android Kotlin/Jetpack Compose e gateway FastAPI. O objetivo é adapt
 - Entrada por voz em português: permissão de microfone solicitada somente quando o usuário toca no botão MICROFONE.
 - Chat por texto ligado ao gateway FastAPI.
 - Gateway com adaptador para API OpenJarvis compatível com OpenAI Chat Completions, Gemini, OpenAI e endpoint customizado.
+- Memória SQLite isolada por identificador de instalação/conversa, testes automatizados e status de provedores.
+- Respostas faladas via Android TextToSpeech (TTS).
 - Modo auto prioriza OpenJarvis quando configurado; depois tenta Gemini, OpenAI e custom.
 - GitHub Actions compila APK debug e publica artefato por 14 dias.
-- A entrada por voz preenche o campo de texto; a resposta falada, visão, memória persistente e automações Android ainda não estão implementadas.
+- A entrada por voz preenche o campo de texto; a resposta pode ser lida em voz alta pelo TTS.
+- Memória de conversas no servidor é isolada por conversation_id. Persistência entre deploys exige disco/DB persistente configurado.
 
 ## Motor OpenJarvis
 O projeto original é https://github.com/open-jarvis/OpenJarvis. Ele oferece um servidor API compatível com OpenAI. Execute o servidor OpenJarvis separadamente e configure no ambiente do backend NEXUS:
@@ -27,7 +30,7 @@ Configure as chaves e URLs no ambiente do servidor. Nunca coloque chaves no app 
 Conecte o repositório no Render usando a branch `nexus-jarvis-rebuild` e o `render.yaml`. Configure as variáveis em Environment e copie a URL HTTPS.
 
 ## APK
-Cadastre o secret `NEXUS_API_URL` no GitHub com a URL HTTPS do backend. O workflow roda em push ou manualmente em Actions > Android APK > Run workflow. Sem URL, o APK compila mas não conversa com IA.
+Cadastre os secrets `NEXUS_API_URL` (URL HTTPS do backend) e `NEXUS_CLIENT_TOKEN` no GitHub. O workflow executa testes do backend antes de compilar o APK. Sem esses secrets, o APK pode compilar, mas não autenticará/conversará com o gateway.
 
 ## Segurança e permissões
 - Não embutir chaves de provedores no APK.
@@ -35,3 +38,11 @@ Cadastre o secret `NEXUS_API_URL` no GitHub com a URL HTTPS do backend. O workfl
 - O microfone é solicitado somente quando o usuário ativa a entrada por voz.
 - Não solicitar câmera, contatos, localização ou acessibilidade nesta etapa.
 - Exigir confirmação explícita antes de qualquer ação que altere dados, envie mensagens ou controle outros aplicativos.
+
+
+## Limitações antes de disponibilizar
+- O token estático compilado no APK serve apenas para testes privados e pode ser extraído. Antes de distribuição pública, implementar cadastro de dispositivo/usuário com credenciais revogáveis.
+- O backend é apenas um adaptador para API OpenAI-compatível; não inclui o runtime completo do OpenJarvis.
+- SQLite só é persistente se o caminho estiver em disco persistente. O filesystem gratuito de muitos hosts é efêmero.
+- Câmera, visão, automações e ações no sistema Android ainda não foram implementadas; não há permissões excessivas solicitadas.
+- Veja `backend/README.md` e `docs/ANDROID_SECURITY_AND_ROADMAP.md`.

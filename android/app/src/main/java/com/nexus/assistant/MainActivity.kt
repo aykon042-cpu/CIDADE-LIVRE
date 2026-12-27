@@ -161,7 +161,7 @@ private fun NexusScreen() {
                             Text("MOTOR", color = Color.LightGray, fontSize = 10.sp)
                             Spacer(Modifier.width(7.dp))
                             AssistChip(
-                                onClick = { provider = when (provider) { "auto" -> "gemini"; "gemini" -> "openai"; "openai" -> "custom"; "custom" -> "openjarvis"; else -> "auto" } },
+                                onClick = { provider = when (provider) { "auto" -> "gemini"; "gemini" -> "groq"; "groq" -> "openai"; "openai" -> "custom"; "custom" -> "openjarvis"; else -> "auto" } },
                                 label = { Text(provider.uppercase(), fontSize = 10.sp) }
                             )
                         }
@@ -173,7 +173,7 @@ private fun NexusScreen() {
                     }
                 }
             }
-            Text("IA POR PROVEDOR • AUTO / GEMINI / OPENAI / PERSONALIZADO", color = Cyan.copy(alpha = .8f), fontSize = 8.sp, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            Text("IA POR PROVEDOR • AUTO / GEMINI / GROQ / OPENAI / PERSONALIZADO", color = Cyan.copy(alpha = .8f), fontSize = 8.sp, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("CONVERSA", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)

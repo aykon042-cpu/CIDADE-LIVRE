@@ -1,44 +1,63 @@
-import os, json, hmac, time
+import hmac
+import json
+import os
+import re
+import time
 from collections import defaultdict, deque
 from typing import Literal
-from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
-from fastapi import FastAPI, HTTPException, Header, Request as FastAPIRequest
+from urllib.request import Request, urlopen
+
+from fastapi import FastAPI, Header, HTTPException, Request as FastAPIRequest
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from memory_store import recent_messages, save_exchange, memory_status, clear_memory
 
-app = FastAPI(title="NEXUS Gateway", version="0.3.0")
+from memory_store import (
+    clear_memory,
+    memory_status,
+    normalize_conversation_id,
+    recent_messages,
+    save_exchange,
+)
+
+app = FastAPI(title="NEXUS Gateway", version="0.4.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=os.getenv("CORS_ORIGINS", "*").split(","),
+    allow_origins=[v.strip() for v in os.getenv("CORS_ORIGINS", "").split(",") if v.strip()],
     allow_credentials=False,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Content-Type", "Authorization", "X-Nexus-Token"],
+)
+
+SYSTEM_PROMPT = os.getenv(
+    "NEXUS_SYSTEM_PROMPT",
+    "Você é NEXUS, um assistente pessoal em português do Brasil. "
+    "Seja claro, prestativo e honesto. Nunca afirme que executou ações que não executou. "
+    "Peça confirmação antes de ações externas, destrutivas, compras, mensagens ou alterações de dados. "
+    "Não solicite nem revele senhas, tokens ou chaves. Quando não souber, diga isso claramente.",
 )
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=12000)
     mode: Literal["auto", "openjarvis", "gemini", "openai", "custom"] = "auto"
+    conversation_id: str = Field(default="default", min_length=1, max_length=80)
 
 class ChatResponse(BaseModel):
     reply: str
     provider: str
     configured: bool
+    conversation_id: str
 
-# Lightweight per-process throttle. For multi-instance production, use a shared store.
 _requests = defaultdict(deque)
-RATE_LIMIT = 20
+RATE_LIMIT = int(os.getenv("NEXUS_RATE_LIMIT", "20"))
 RATE_WINDOW = 60
 
 def authorize_and_limit(request: FastAPIRequest, supplied_token: str | None):
     expected = os.getenv("NEXUS_CLIENT_TOKEN", "").strip()
-    public_client = os.getenv("NEXUS_ALLOW_PUBLIC_CLIENT", "false").strip().lower() == "true"
-    if not public_client:
-        if not expected:
-            raise HTTPException(status_code=503, detail="Gateway ainda não foi configurado.")
-        if not supplied_token or not hmac.compare_digest(supplied_token, expected):
-            raise HTTPException(status_code=401, detail="Acesso não autorizado.")
+    if not expected:
+        raise HTTPException(status_code=503, detail="Gateway sem NEXUS_CLIENT_TOKEN configurado.")
+    if not supplied_token or not hmac.compare_digest(supplied_token, expected):
+        raise HTTPException(status_code=401, detail="Acesso não autorizado.")
     ip = request.client.host if request.client else "unknown"
     now = time.monotonic()
     bucket = _requests[ip]
@@ -49,14 +68,20 @@ def authorize_and_limit(request: FastAPIRequest, supplied_token: str | None):
     bucket.append(now)
 
 def post_json(url, payload, headers=None):
-    req = Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", **(headers or {})}, method="POST")
+    req = Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", **(headers or {})},
+        method="POST",
+    )
     try:
         with urlopen(req, timeout=55) as response:
-            return json.loads(response.read().decode())
-    except HTTPError:
-        raise HTTPException(status_code=502, detail="O provedor de IA retornou um erro.")
-    except (URLError, TimeoutError):
-        raise HTTPException(status_code=502, detail="Falha de conexão com o provedor de IA.")
+            return json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        # Avoid returning provider response bodies, which can contain sensitive details.
+        raise RuntimeError(f"provedor respondeu HTTP {exc.code}") from exc
+    except (URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise RuntimeError("falha de conexão ou resposta inválida do provedor") from exc
 
 def gemini(message, history=None):
     key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -65,14 +90,20 @@ def gemini(message, history=None):
     model = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
     contents = []
-    for item in (history or []):
-        contents.append({"role": "user" if item["role"] == "user" else "model", "parts": [{"text": item["content"]}]})
+    for item in history or []:
+        contents.append({
+            "role": "user" if item["role"] == "user" else "model",
+            "parts": [{"text": item["content"]}],
+        })
     contents.append({"role": "user", "parts": [{"text": message}]})
-    data = post_json(url, {"contents": contents})
+    data = post_json(url, {
+        "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+        "contents": contents,
+    })
     try:
         return data["candidates"][0]["content"]["parts"][0]["text"]
     except (KeyError, IndexError, TypeError):
-        raise HTTPException(status_code=502, detail="Resposta inesperada do Gemini.")
+        raise RuntimeError("resposta inesperada do Gemini")
 
 def compatible(message, provider, history=None):
     if provider == "openjarvis":
@@ -86,58 +117,118 @@ def compatible(message, provider, history=None):
         key = os.getenv("OPENAI_API_KEY", "").strip()
         base = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
         model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        if not key:
+            raise RuntimeError("OpenAI não configurado")
         headers = {"Authorization": "Bearer " + key}
     else:
         key = os.getenv("CUSTOM_API_KEY", "").strip()
         base = os.getenv("CUSTOM_BASE_URL", "").rstrip("/")
         model = os.getenv("CUSTOM_MODEL", "").strip()
+        if not key or not base or not model:
+            raise RuntimeError("provedor customizado não configurado")
         headers = {"Authorization": "Bearer " + key}
-    if provider != "openjarvis" and (not key or not base or not model):
-        raise RuntimeError(f"{provider} não configurado")
-    messages = [{"role": item["role"], "content": item["content"]} for item in (history or [])]
+
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    messages.extend({"role": item["role"], "content": item["content"]} for item in (history or []))
     messages.append({"role": "user", "content": message})
-    data = post_json(base + "/chat/completions", {"model": model, "messages": messages, "stream": False}, headers)
+    data = post_json(base + "/chat/completions", {
+        "model": model,
+        "messages": messages,
+        "stream": False,
+    }, headers)
     try:
-        return data["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError):
-        raise HTTPException(status_code=502, detail=f"Resposta inesperada de {provider}.")
+        content = data["choices"][0]["message"]["content"]
+        if isinstance(content, list):
+            content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("empty content")
+        return content
+    except (KeyError, IndexError, TypeError, ValueError):
+        raise RuntimeError(f"resposta inesperada de {provider}")
+
+def configured_providers():
+    return {
+        "openjarvis": bool(os.getenv("OPENJARVIS_BASE_URL") and os.getenv("OPENJARVIS_MODEL")),
+        "gemini": bool(os.getenv("GEMINI_API_KEY")),
+        "openai": bool(os.getenv("OPENAI_API_KEY")),
+        "custom": bool(os.getenv("CUSTOM_API_KEY") and os.getenv("CUSTOM_BASE_URL") and os.getenv("CUSTOM_MODEL")),
+    }
+
+def validate_conversation(value):
+    try:
+        return normalize_conversation_id(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 @app.get("/")
 def root():
-    return {"service": "NEXUS Gateway", "health": "/health"}
+    return {"service": "NEXUS Gateway", "health": "/health", "api_version": app.version}
 
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "nexus-gateway", "version": app.version}
 
+@app.get("/v1/status")
+def status():
+    providers = configured_providers()
+    return {
+        "service": "NEXUS Gateway",
+        "version": app.version,
+        "memory_enabled": os.getenv("NEXUS_MEMORY_ENABLED", "true").lower() == "true",
+        "providers": providers,
+        "any_provider_configured": any(providers.values()),
+    }
+
 @app.get("/v1/providers")
 def providers():
-    return {"openjarvis": bool(os.getenv("OPENJARVIS_BASE_URL") and os.getenv("OPENJARVIS_MODEL")), "gemini": bool(os.getenv("GEMINI_API_KEY")), "openai": bool(os.getenv("OPENAI_API_KEY")), "custom": bool(os.getenv("CUSTOM_API_KEY") and os.getenv("CUSTOM_BASE_URL") and os.getenv("CUSTOM_MODEL"))}
+    return configured_providers()
 
 @app.get("/v1/memory")
-def get_memory(request: FastAPIRequest, nexus_token: str | None = Header(default=None, alias="X-Nexus-Token")):
+def get_memory(
+    request: FastAPIRequest,
+    conversation_id: str = "default",
+    nexus_token: str | None = Header(default=None, alias="X-Nexus-Token"),
+):
     authorize_and_limit(request, nexus_token)
-    return memory_status()
+    return memory_status(validate_conversation(conversation_id))
 
 @app.delete("/v1/memory")
-def delete_memory(request: FastAPIRequest, nexus_token: str | None = Header(default=None, alias="X-Nexus-Token")):
+def delete_memory(
+    request: FastAPIRequest,
+    conversation_id: str = "default",
+    nexus_token: str | None = Header(default=None, alias="X-Nexus-Token"),
+):
     authorize_and_limit(request, nexus_token)
-    return clear_memory()
+    return clear_memory(validate_conversation(conversation_id))
 
 @app.post("/v1/chat", response_model=ChatResponse)
-def chat(payload: ChatRequest, request: FastAPIRequest, nexus_token: str | None = Header(default=None, alias="X-Nexus-Token")):
+def chat(
+    payload: ChatRequest,
+    request: FastAPIRequest,
+    nexus_token: str | None = Header(default=None, alias="X-Nexus-Token"),
+):
     authorize_and_limit(request, nexus_token)
-    history = recent_messages(limit=12) if os.getenv("NEXUS_MEMORY_ENABLED", "true").lower() == "true" else []
+    conversation_id = validate_conversation(payload.conversation_id)
+    memory_enabled = os.getenv("NEXUS_MEMORY_ENABLED", "true").lower() == "true"
+    history = recent_messages(limit=12, conversation_id=conversation_id) if memory_enabled else []
     order = [payload.mode] if payload.mode != "auto" else ["openjarvis", "gemini", "openai", "custom"]
-    errors = []
+    failures = []
     for name in order:
         try:
             answer = gemini(payload.message, history) if name == "gemini" else compatible(payload.message, name, history)
-            if os.getenv("NEXUS_MEMORY_ENABLED", "true").lower() == "true":
-                save_exchange(payload.message, answer)
-            return ChatResponse(reply=answer, provider=name, configured=True)
+            if memory_enabled:
+                save_exchange(payload.message, answer, conversation_id)
+            return ChatResponse(
+                reply=answer,
+                provider=name,
+                configured=True,
+                conversation_id=conversation_id,
+            )
         except RuntimeError as exc:
-            errors.append(str(exc))
-    if payload.mode == "auto":
-        raise HTTPException(status_code=503, detail="Nenhum motor de IA configurado.")
-    raise HTTPException(status_code=503, detail="Motor de IA indisponível ou não configurado.")
+            failures.append(f"{name}: {exc}")
+            if payload.mode != "auto":
+                raise HTTPException(status_code=503, detail=f"Motor {name} indisponível: {exc}") from exc
+    raise HTTPException(
+        status_code=503,
+        detail="Nenhum provedor respondeu. Configure e verifique OpenJarvis, Gemini, OpenAI ou customizado.",
+    )

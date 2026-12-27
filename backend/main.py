@@ -39,7 +39,7 @@ SYSTEM_PROMPT = os.getenv(
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=12000)
-    mode: Literal["auto", "openjarvis", "gemini", "openai", "custom"] = "auto"
+    mode: Literal["auto", "openjarvis", "gemini", "groq", "openai", "custom"] = "auto"
     conversation_id: str = Field(default="default", min_length=1, max_length=80)
 
 class ChatResponse(BaseModel):
@@ -113,6 +113,13 @@ def compatible(message, provider, history=None):
         if not base or not model:
             raise RuntimeError("OpenJarvis não configurado")
         headers = {"Authorization": "Bearer " + key} if key else {}
+    elif provider == "groq":
+        key = os.getenv("GROQ_API_KEY", "").strip()
+        base = "https://api.groq.com/openai/v1"
+        model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile").strip()
+        if not key:
+            raise RuntimeError("Groq não configurado")
+        headers = {"Authorization": "Bearer " + key}
     elif provider == "openai":
         key = os.getenv("OPENAI_API_KEY", "").strip()
         base = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
@@ -150,6 +157,7 @@ def configured_providers():
     return {
         "openjarvis": bool(os.getenv("OPENJARVIS_BASE_URL", "").strip() and os.getenv("OPENJARVIS_MODEL", "").strip()),
         "gemini": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+        "groq": bool(os.getenv("GROQ_API_KEY", "").strip()),
         "openai": bool(os.getenv("OPENAI_API_KEY", "").strip()),
         "custom": bool(os.getenv("CUSTOM_API_KEY", "").strip() and os.getenv("CUSTOM_BASE_URL", "").strip() and os.getenv("CUSTOM_MODEL", "").strip()),
     }
@@ -179,7 +187,7 @@ def status():
         "providers": providers,
         "configured_provider_names": configured,
         "any_provider_configured": bool(configured),
-        "recommended_setup": None if configured else "Configure GEMINI_API_KEY (availability depends on Google account/region) or another provider in Render Environment.",
+        "recommended_setup": None if configured else "Configure GEMINI_API_KEY or GROQ_API_KEY (availability and limits depend on provider/account) in Render Environment.",
     }
 
 @app.get("/v1/providers")
@@ -214,7 +222,7 @@ def chat(
     conversation_id = validate_conversation(payload.conversation_id)
     memory_enabled = os.getenv("NEXUS_MEMORY_ENABLED", "true").lower() == "true"
     history = recent_messages(limit=12, conversation_id=conversation_id) if memory_enabled else []
-    order = [payload.mode] if payload.mode != "auto" else ["gemini", "openjarvis", "openai", "custom"]
+    order = [payload.mode] if payload.mode != "auto" else ["gemini", "groq", "openjarvis", "openai", "custom"]
     failures = []
     for name in order:
         try:
@@ -235,7 +243,7 @@ def chat(
     if not any(providers_now.values()):
         detail = (
             "Nenhum provedor de IA está configurado no Render. "
-            "Adicione GEMINI_API_KEY (opção inicial) ou configure OPENJARVIS_BASE_URL + OPENJARVIS_MODEL, "
+            "Adicione GEMINI_API_KEY ou GROQ_API_KEY (opção inicial) ou configure OPENJARVIS_BASE_URL + OPENJARVIS_MODEL, "
             "OPENAI_API_KEY ou CUSTOM_API_KEY + CUSTOM_BASE_URL + CUSTOM_MODEL."
         )
     else:

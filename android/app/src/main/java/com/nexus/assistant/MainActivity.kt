@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -23,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -39,6 +41,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 
 private val Night = Color(0xFF050914)
 private val Cyan = Color(0xFF24D9FF)
@@ -61,6 +64,14 @@ private fun NexusScreen() {
     var busy by remember { mutableStateOf(false) }
     var provider by remember { mutableStateOf("auto") }
     var voiceStatus by remember { mutableStateOf("VOZ DESATIVADA") }
+    var speakReplies by remember { mutableStateOf(true) }
+    var ttsReady by remember { mutableStateOf(false) }
+    val tts = remember {
+        TextToSpeech(context) { status -> ttsReady = status == TextToSpeech.SUCCESS }
+    }
+    DisposableEffect(tts) {
+        onDispose { tts.stop(); tts.shutdown() }
+    }
     val lines = remember {
         mutableStateListOf(ChatLine("NEXUS", "Olá. Interface inicializada. Envie uma mensagem ou use o microfone para ditar um comando."))
     }
@@ -142,6 +153,11 @@ private fun NexusScreen() {
                                 label = { Text(provider.uppercase(), fontSize = 10.sp) }
                             )
                         }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("FALAR RESPOSTAS", color = Color.LightGray, fontSize = 9.sp)
+                            Spacer(Modifier.width(5.dp))
+                            Switch(checked = speakReplies, onCheckedChange = { speakReplies = it }, modifier = Modifier.height(28.dp))
+                        }
                     }
                 }
             }
@@ -213,6 +229,10 @@ private fun NexusScreen() {
                             scope.launch {
                                 val result = withContext(Dispatchers.IO) { sendToGateway(message, provider) }
                                 lines.add(ChatLine("NEXUS", result))
+                                if (speakReplies && ttsReady) {
+                                    tts.language = Locale("pt", "BR")
+                                    tts.speak(result, TextToSpeech.QUEUE_FLUSH, null, "nexus-reply")
+                                }
                                 busy = false
                             }
                         }

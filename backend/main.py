@@ -20,7 +20,7 @@ from memory_store import (
     save_exchange,
 )
 
-app = FastAPI(title="NEXUS Gateway", version="0.4.0")
+app = FastAPI(title="NEXUS Gateway", version="0.5.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[v.strip() for v in os.getenv("CORS_ORIGINS", "").split(",") if v.strip()],
@@ -187,7 +187,7 @@ def status():
         "providers": providers,
         "configured_provider_names": configured,
         "any_provider_configured": bool(configured),
-        "recommended_setup": None if configured else "Configure GEMINI_API_KEY or GROQ_API_KEY (availability and limits depend on provider/account) in Render Environment.",
+        "recommended_setup": None if providers["openai"] else "Configure OPENAI_API_KEY in Render Environment. NEXUS uses OpenAI GPT as its only automatic provider.",
     }
 
 @app.get("/v1/providers")
@@ -222,7 +222,7 @@ def chat(
     conversation_id = validate_conversation(payload.conversation_id)
     memory_enabled = os.getenv("NEXUS_MEMORY_ENABLED", "true").lower() == "true"
     history = recent_messages(limit=12, conversation_id=conversation_id) if memory_enabled else []
-    order = [payload.mode] if payload.mode != "auto" else ["gemini", "groq", "openjarvis", "openai", "custom"]
+    order = [payload.mode] if payload.mode != "auto" else ["openai"]
     failures = []
     for name in order:
         try:

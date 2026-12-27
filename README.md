@@ -1,27 +1,23 @@
 # NEXUS — Assistente Pessoal Multi-IA
 
-**NEXUS** (Neural EXecutive Unified System) é o nome do projeto do assistente Android inspirado em interfaces holográficas de ficção científica, com identidade visual azul e vermelha.
+Aplicativo Android Kotlin/Jetpack Compose e gateway FastAPI para conversar com provedores de IA.
 
-## Objetivo
-Criar um assistente Android com conversa por texto e voz, memória local, visão por imagem e integração multi-IA por um backend seguro.
+## Estado
+- App Android com interface NEXUS e envio de mensagens ao gateway.
+- Backend com Gemini, OpenAI e endpoint compatível com OpenAI.
+- Modo auto usa fallback sequencial (Gemini -> OpenAI -> custom), não consenso entre modelos.
+- GitHub Actions compila APK debug e publica artefato por 14 dias.
+- Voz, visão, memória persistente, automações Android e modo offline ainda não implementados.
 
-## Estado atual
-Este repositório inicia a reconstrução do projeto. O código do jogo Cidade Livre será substituído nesta nova linha de desenvolvimento; a branch `main` permanece preservada como cópia de segurança.
+## Backend
+Na pasta backend: `pip install -r requirements.txt` e `uvicorn main:app --host 0.0.0.0 --port 8000`.
+Configure no ambiente do servidor `GEMINI_API_KEY`, `OPENAI_API_KEY` ou o trio `CUSTOM_API_KEY`, `CUSTOM_BASE_URL`, `CUSTOM_MODEL`. Nunca coloque chaves no app ou no Git.
 
-## Estrutura
-- `android/`: aplicativo Android Kotlin + Jetpack Compose.
-- `backend/`: gateway FastAPI para provedores de IA.
-- `docs/`: arquitetura, segurança e plano de testes.
+## Render
+Conecte o repositório no Render usando a branch `nexus-jarvis-rebuild` e o `render.yaml`. Configure as chaves em Environment e copie a URL HTTPS.
+
+## APK
+Cadastre o secret `NEXUS_API_URL` no GitHub com a URL HTTPS do backend. O workflow roda em push ou manualmente em Actions > Android APK > Run workflow. Sem URL, o APK compila mas não conversa com IA.
 
 ## Segurança
-- Nunca coloque chaves de provedores no APK.
-- Configure segredos apenas no ambiente do backend.
-- Não publique tokens reais no GitHub.
-- O modo offline dependerá de um modelo local compatível e da capacidade do dispositivo.
-
-## Próximos marcos
-1. MVP Android com interface NEXUS e conversa.
-2. Backend seguro e primeiro provedor gratuito disponível.
-3. Voz, memória e análise de imagens.
-4. Testes no Samsung Galaxy S20 FE.
-5. Build APK via GitHub Actions.
+O gateway inicial ainda não tem autenticação de aplicativo nem rate limit. Não o divulgue publicamente com credenciais até adicionar essas proteções. Serviços gratuitos podem suspender ou alterar limites.

@@ -30,7 +30,7 @@ Do not commit the device token into GitHub or share screenshots that reveal it.
 
 - The agent's chat and system prompt are configured for Brazilian Portuguese at the gateway.
 - The upstream wake phrase and bundled Vosk model are English-oriented. Wake-word detection and Vosk speech recognition are not Portuguese-ready out of the box.
-- The app includes a Whisper-compatible STT option. It requires a separately reachable Whisper API endpoint and model; it is not automatically provided by the NEXUS chat gateway. Until that is configured, use typed chat or Android's normal input methods.
+- The app includes a Whisper-compatible STT option. The NEXUS gateway now proxies `/v1/audio/transcriptions` to OpenAI using the server-side key and forces Portuguese (`pt`). In LLMDroid Settings choose Whisper, set Whisper URL to `https://nexus-gateway-5ws9.onrender.com`, model to `whisper-1`, and keep the API Key set to the NEXUS device token. This enables Portuguese manual voice transcription; the always-on wake phrase detector remains English-oriented.
 - Android TextToSpeech uses the voice/language installed on the phone; select Portuguese (Brazil) in Android text-to-speech settings if available.
 
 ## Build

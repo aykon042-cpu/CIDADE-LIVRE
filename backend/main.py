@@ -6,6 +6,7 @@ from urllib.error import HTTPError, URLError
 from fastapi import FastAPI, HTTPException, Header, Request as FastAPIRequest
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from memory_store import recent_messages, save_exchange, memory_status, clear_memory
 
 app = FastAPI(title="NEXUS Gateway", version="0.3.0")
 app.add_middleware(
@@ -57,19 +58,23 @@ def post_json(url, payload, headers=None):
     except (URLError, TimeoutError):
         raise HTTPException(status_code=502, detail="Falha de conexão com o provedor de IA.")
 
-def gemini(message):
+def gemini(message, history=None):
     key = os.getenv("GEMINI_API_KEY", "").strip()
     if not key:
         raise RuntimeError("Gemini não configurado")
     model = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
-    data = post_json(url, {"contents": [{"parts": [{"text": message}]}]})
+    contents = []
+    for item in (history or []):
+        contents.append({"role": "user" if item["role"] == "user" else "model", "parts": [{"text": item["content"]}]})
+    contents.append({"role": "user", "parts": [{"text": message}]})
+    data = post_json(url, {"contents": contents})
     try:
         return data["candidates"][0]["content"]["parts"][0]["text"]
     except (KeyError, IndexError, TypeError):
         raise HTTPException(status_code=502, detail="Resposta inesperada do Gemini.")
 
-def compatible(message, provider):
+def compatible(message, provider, history=None):
     if provider == "openjarvis":
         key = os.getenv("OPENJARVIS_API_KEY", "").strip()
         base = os.getenv("OPENJARVIS_BASE_URL", "").rstrip("/")
@@ -89,7 +94,9 @@ def compatible(message, provider):
         headers = {"Authorization": "Bearer " + key}
     if provider != "openjarvis" and (not key or not base or not model):
         raise RuntimeError(f"{provider} não configurado")
-    data = post_json(base + "/chat/completions", {"model": model, "messages": [{"role": "user", "content": message}], "stream": False}, headers)
+    messages = [{"role": item["role"], "content": item["content"]} for item in (history or [])]
+    messages.append({"role": "user", "content": message})
+    data = post_json(base + "/chat/completions", {"model": model, "messages": messages, "stream": False}, headers)
     try:
         return data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError):
@@ -107,14 +114,27 @@ def health():
 def providers():
     return {"openjarvis": bool(os.getenv("OPENJARVIS_BASE_URL") and os.getenv("OPENJARVIS_MODEL")), "gemini": bool(os.getenv("GEMINI_API_KEY")), "openai": bool(os.getenv("OPENAI_API_KEY")), "custom": bool(os.getenv("CUSTOM_API_KEY") and os.getenv("CUSTOM_BASE_URL") and os.getenv("CUSTOM_MODEL"))}
 
+@app.get("/v1/memory")
+def get_memory(request: FastAPIRequest, nexus_token: str | None = Header(default=None, alias="X-Nexus-Token")):
+    authorize_and_limit(request, nexus_token)
+    return memory_status()
+
+@app.delete("/v1/memory")
+def delete_memory(request: FastAPIRequest, nexus_token: str | None = Header(default=None, alias="X-Nexus-Token")):
+    authorize_and_limit(request, nexus_token)
+    return clear_memory()
+
 @app.post("/v1/chat", response_model=ChatResponse)
 def chat(payload: ChatRequest, request: FastAPIRequest, nexus_token: str | None = Header(default=None, alias="X-Nexus-Token")):
     authorize_and_limit(request, nexus_token)
+    history = recent_messages(limit=12) if os.getenv("NEXUS_MEMORY_ENABLED", "true").lower() == "true" else []
     order = [payload.mode] if payload.mode != "auto" else ["openjarvis", "gemini", "openai", "custom"]
     errors = []
     for name in order:
         try:
-            answer = gemini(payload.message) if name == "gemini" else compatible(payload.message, name)
+            answer = gemini(payload.message, history) if name == "gemini" else compatible(payload.message, name, history)
+            if os.getenv("NEXUS_MEMORY_ENABLED", "true").lower() == "true":
+                save_exchange(payload.message, answer)
             return ChatResponse(reply=answer, provider=name, configured=True)
         except RuntimeError as exc:
             errors.append(str(exc))

@@ -35,12 +35,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Validate gateway authentication secret
+        env:
+          NEXUS_CLIENT_TOKEN: ${{ secrets.NEXUS_CLIENT_TOKEN }}
+        run: |
+          if [ -z "$NEXUS_CLIENT_TOKEN" ]; then
+            echo "::error::Configure the NEXUS_CLIENT_TOKEN GitHub Actions secret before building the APK."
+            exit 1
+          fi
       - name: Build debug APK
         working-directory: android
         env:
           NEXUS_CLIENT_TOKEN: ${{ secrets.NEXUS_CLIENT_TOKEN }}
-          NEXUS_API_URL: ${{ secrets.NEXUS_API_URL }}
-        run: gradle --no-daemon assembleDebug -PNEXUS_CLIENT_TOKEN="$NEXUS_CLIENT_TOKEN" -PNEXUS_API_URL="$NEXUS_API_URL"
+        run: gradle --no-daemon assembleDebug -PNEXUS_CLIENT_TOKEN="$NEXUS_CLIENT_TOKEN"
       - uses: actions/upload-artifact@v4
         with:
           name: NEXUS-debug-apk

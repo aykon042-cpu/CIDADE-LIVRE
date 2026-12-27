@@ -20,7 +20,7 @@ from memory_store import (
     save_exchange,
 )
 
-app = FastAPI(title="NEXUS Gateway", version="0.5.0")
+app = FastAPI(title="NEXUS Gateway", version="0.6.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[v.strip() for v in os.getenv("CORS_ORIGINS", "").split(",") if v.strip()],
@@ -47,6 +47,15 @@ class ChatResponse(BaseModel):
     provider: str
     configured: bool
     conversation_id: str
+
+class CompatibleMessage(BaseModel):
+    role: Literal["system", "user", "assistant"]
+    content: str = Field(min_length=1, max_length=12000)
+
+class CompatibleChatRequest(BaseModel):
+    model: str = "nexus"
+    messages: list[CompatibleMessage] = Field(min_length=1, max_length=40)
+    stream: bool = False
 
 _requests = defaultdict(deque)
 RATE_LIMIT = int(os.getenv("NEXUS_RATE_LIMIT", "20"))
@@ -249,3 +258,51 @@ def chat(
     else:
         detail = "Os provedores configurados não responderam: " + "; ".join(failures)
     raise HTTPException(status_code=503, detail=detail)
+
+ 
+@app.post("/v1/chat/completions")
+def compatible_chat_completions(
+    payload: CompatibleChatRequest,
+    request: FastAPIRequest,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+):
+    """OpenAI-compatible adapter for the Android LLMDroid client.
+
+    The Android app sends the NEXUS device token as a Bearer credential.
+    The real OpenAI key remains only on the Render server.
+    """
+    scheme, _, supplied_token = (authorization or "").partition(" ")
+    if scheme.lower() != "bearer":
+        supplied_token = ""
+    authorize_and_limit(request, supplied_token)
+
+    messages = [item.model_dump() for item in payload.messages]
+    history = [
+        {"role": item["role"], "content": item["content"]}
+        for item in messages if item["role"] in ("user", "assistant")
+    ]
+    current_index = next(
+        (i for i in range(len(history) - 1, -1, -1) if history[i]["role"] == "user"),
+        None,
+    )
+    if current_index is None:
+        raise HTTPException(status_code=422, detail="A conversa precisa conter uma mensagem do usuário.")
+    current = history[current_index]["content"]
+    prior = history[:current_index]
+    answer = compatible(current, "openai", prior)
+
+    conversation_id = "llmdroid-default"
+    if os.getenv("NEXUS_MEMORY_ENABLED", "true").strip().lower() == "true":
+        save_exchange(current, answer, conversation_id)
+
+    return {
+        "id": "nexus-chat-completion",
+        "object": "chat.completion",
+        "created": int(time.time()),
+        "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": answer},
+            "finish_reason": "stop",
+        }],
+    }

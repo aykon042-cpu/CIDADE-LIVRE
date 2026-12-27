@@ -148,10 +148,10 @@ def compatible(message, provider, history=None):
 
 def configured_providers():
     return {
-        "openjarvis": bool(os.getenv("OPENJARVIS_BASE_URL") and os.getenv("OPENJARVIS_MODEL")),
-        "gemini": bool(os.getenv("GEMINI_API_KEY")),
-        "openai": bool(os.getenv("OPENAI_API_KEY")),
-        "custom": bool(os.getenv("CUSTOM_API_KEY") and os.getenv("CUSTOM_BASE_URL") and os.getenv("CUSTOM_MODEL")),
+        "openjarvis": bool(os.getenv("OPENJARVIS_BASE_URL", "").strip() and os.getenv("OPENJARVIS_MODEL", "").strip()),
+        "gemini": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+        "openai": bool(os.getenv("OPENAI_API_KEY", "").strip()),
+        "custom": bool(os.getenv("CUSTOM_API_KEY", "").strip() and os.getenv("CUSTOM_BASE_URL", "").strip() and os.getenv("CUSTOM_MODEL", "").strip()),
     }
 
 def validate_conversation(value):
@@ -171,12 +171,15 @@ def health():
 @app.get("/v1/status")
 def status():
     providers = configured_providers()
+    configured = [name for name, enabled in providers.items() if enabled]
     return {
         "service": "NEXUS Gateway",
         "version": app.version,
-        "memory_enabled": os.getenv("NEXUS_MEMORY_ENABLED", "true").lower() == "true",
+        "memory_enabled": os.getenv("NEXUS_MEMORY_ENABLED", "true").strip().lower() == "true",
         "providers": providers,
-        "any_provider_configured": any(providers.values()),
+        "configured_provider_names": configured,
+        "any_provider_configured": bool(configured),
+        "recommended_setup": None if configured else "Configure GEMINI_API_KEY (availability depends on Google account/region) or another provider in Render Environment.",
     }
 
 @app.get("/v1/providers")
@@ -211,7 +214,7 @@ def chat(
     conversation_id = validate_conversation(payload.conversation_id)
     memory_enabled = os.getenv("NEXUS_MEMORY_ENABLED", "true").lower() == "true"
     history = recent_messages(limit=12, conversation_id=conversation_id) if memory_enabled else []
-    order = [payload.mode] if payload.mode != "auto" else ["openjarvis", "gemini", "openai", "custom"]
+    order = [payload.mode] if payload.mode != "auto" else ["gemini", "openjarvis", "openai", "custom"]
     failures = []
     for name in order:
         try:
@@ -225,10 +228,16 @@ def chat(
                 conversation_id=conversation_id,
             )
         except RuntimeError as exc:
-            failures.append(f"{name}: {exc}")
+            failures.append(f"{name}: {str(exc)[:160]}")
             if payload.mode != "auto":
                 raise HTTPException(status_code=503, detail=f"Motor {name} indisponível: {exc}") from exc
-    raise HTTPException(
-        status_code=503,
-        detail="Nenhum provedor respondeu. Configure e verifique OpenJarvis, Gemini, OpenAI ou customizado.",
-    )
+    providers_now = configured_providers()
+    if not any(providers_now.values()):
+        detail = (
+            "Nenhum provedor de IA está configurado no Render. "
+            "Adicione GEMINI_API_KEY (opção inicial) ou configure OPENJARVIS_BASE_URL + OPENJARVIS_MODEL, "
+            "OPENAI_API_KEY ou CUSTOM_API_KEY + CUSTOM_BASE_URL + CUSTOM_MODEL."
+        )
+    else:
+        detail = "Os provedores configurados não responderam: " + "; ".join(failures)
+    raise HTTPException(status_code=503, detail=detail)

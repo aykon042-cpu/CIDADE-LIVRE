@@ -2,7 +2,7 @@ name: NEXUS Android and Backend CI
 on:
   workflow_dispatch:
   push:
-    branches: [nexus-jarvis-rebuild]
+    branches: [nexus-jarvis-rebuild, nexus-llmdroid-integration]
     paths: ["android/**", "backend/**", "docs/**", "README.md", ".github/workflows/android-apk.yml"]
 permissions:
   contents: read
@@ -28,6 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -52,5 +54,29 @@ jobs:
         with:
           name: NEXUS-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  llmdroid-agent-debug:
+    needs: backend-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+      - name: Build LLMDroid agent APK
+        working-directory: android/llmdroid
+        run: gradle --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NEXUS-agent-base-debug-apk
+          path: android/llmdroid/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14

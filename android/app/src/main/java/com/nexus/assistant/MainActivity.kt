@@ -72,6 +72,7 @@ private fun NexusScreen() {
     var busy by remember { mutableStateOf(false) }
     var provider by remember { mutableStateOf("auto") }
     var voiceStatus by remember { mutableStateOf("VOZ DESATIVADA") }
+    var gatewayStatus by remember { mutableStateOf("VERIFICANDO SERVIDOR...") }
     var speakReplies by remember { mutableStateOf(true) }
     var ttsReady by remember { mutableStateOf(false) }
     val tts = remember {
@@ -84,6 +85,9 @@ private fun NexusScreen() {
         mutableStateListOf(ChatLine("NEXUS", "Olá. Interface inicializada. Envie uma mensagem ou use o microfone para ditar um comando."))
     }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) {
+        gatewayStatus = withContext(Dispatchers.IO) { fetchGatewayStatus() }
+    }
     val pulse = rememberInfiniteTransition(label = "core")
     val coreScale by pulse.animateFloat(0.96f, 1.04f, infiniteRepeatable(tween(1600), RepeatMode.Reverse), label = "pulse")
     val glow by pulse.animateFloat(0.30f, 0.82f, infiniteRepeatable(tween(1300), RepeatMode.Reverse), label = "glow")
@@ -150,7 +154,7 @@ private fun NexusScreen() {
                     Column(Modifier.weight(1f)) {
                         Text(if (busy) "PROCESSANDO" else "SISTEMA PRONTO", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
                         Spacer(Modifier.height(5.dp))
-                        Text("Núcleo de interface ativo", color = Color(0xFFD9E9F8), fontSize = 12.sp)
+                        Text(gatewayStatus, color = if (gatewayStatus.contains("ONLINE")) Cyan else Color(0xFFD9E9F8), fontSize = 11.sp)
                         Text(voiceStatus, color = Color.LightGray, fontSize = 9.sp)
                         Spacer(Modifier.height(7.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -253,6 +257,32 @@ private fun NexusScreen() {
             Spacer(Modifier.height(7.dp))
             Text("O microfone só é solicitado quando você toca em MICROFONE.", color = Color.Gray, fontSize = 9.sp)
         }
+    }
+}
+
+
+private fun fetchGatewayStatus(): String {
+    val base = BuildConfig.NEXUS_API_URL.trim().trimEnd('/')
+    if (base.isBlank()) return "SERVIDOR NÃO CONFIGURADO"
+    var connection: HttpURLConnection? = null
+    return try {
+        connection = (URL("$base/v1/status").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 10000
+            readTimeout = 10000
+        }
+        val code = connection.responseCode
+        if (code !in 200..299) return "SERVIDOR INDISPONÍVEL (HTTP $code)"
+        val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+        if (json.optBoolean("any_provider_configured", false)) {
+            "SERVIDOR ONLINE • IA CONFIGURADA"
+        } else {
+            "SERVIDOR ONLINE • IA AINDA NÃO CONFIGURADA"
+        }
+    } catch (_: Exception) {
+        "SERVIDOR OFFLINE • VERIFIQUE A CONEXÃO"
+    } finally {
+        connection?.disconnect()
     }
 }
 

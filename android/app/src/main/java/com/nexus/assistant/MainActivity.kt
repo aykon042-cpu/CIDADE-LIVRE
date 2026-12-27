@@ -73,9 +73,6 @@ private fun NexusScreen() {
     var provider by remember { mutableStateOf("auto") }
     var voiceStatus by remember { mutableStateOf("VOZ DESATIVADA") }
     var gatewayStatus by remember { mutableStateOf("VERIFICANDO SERVIDOR...") }
-    var localModelReady by remember { mutableStateOf(LocalAiRuntime.isModelReady(context)) }
-    var modelProgress by remember { mutableStateOf(0) }
-    var modelStatus by remember { mutableStateOf(if (localModelReady) "IA LOCAL INSTALADA" else "IA LOCAL NÃO BAIXADA") }
     var speakReplies by remember { mutableStateOf(true) }
     var ttsReady by remember { mutableStateOf(false) }
     val tts = remember {
@@ -164,7 +161,7 @@ private fun NexusScreen() {
                             Text("MOTOR", color = Color.LightGray, fontSize = 10.sp)
                             Spacer(Modifier.width(7.dp))
                             AssistChip(
-                                onClick = { provider = when (provider) { "auto" -> "local"; "local" -> "openjarvis"; "openjarvis" -> "gemini"; "gemini" -> "openai"; else -> "auto" } },
+                                onClick = { provider = when (provider) { "auto" -> "gemini"; "gemini" -> "openai"; "openai" -> "custom"; "custom" -> "openjarvis"; else -> "auto" } },
                                 label = { Text(provider.uppercase(), fontSize = 10.sp) }
                             )
                         }
@@ -176,31 +173,7 @@ private fun NexusScreen() {
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(modelStatus, color = Cyan, fontSize = 9.sp)
-                    if (modelProgress in 1..99) LinearProgressIndicator(progress = { modelProgress / 100f }, modifier = Modifier.fillMaxWidth())
-                }
-                Spacer(Modifier.width(6.dp))
-                OutlinedButton(
-                    enabled = !busy && modelProgress == 0 && !localModelReady,
-                    onClick = {
-                        busy = true
-                        modelStatus = "BAIXANDO MODELO • APROX. 586 MB"
-                        scope.launch {
-                            try {
-                                LocalAiRuntime.download(context) { modelProgress = it }
-                                localModelReady = true
-                                modelStatus = "IA LOCAL INSTALADA • SELECIONE LOCAL"
-                            } catch (e: Exception) {
-                                modelStatus = "FALHA NO DOWNLOAD: ${e.message ?: "erro"}"
-                                modelProgress = 0
-                            } finally { busy = false }
-                        }
-                    }
-                ) { Text(if (localModelReady) "INSTALADA" else "BAIXAR IA", fontSize = 9.sp) }
-            }
+            Text("IA POR PROVEDOR • AUTO / GEMINI / OPENAI / PERSONALIZADO", color = Cyan.copy(alpha = .8f), fontSize = 8.sp, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("CONVERSA", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
@@ -267,13 +240,18 @@ private fun NexusScreen() {
                             prompt = ""
                             busy = true
                             scope.launch {
-                                val result = if (provider == "local") { try { LocalAiRuntime.answer(context, message) } catch (e: Exception) { "IA local: ${e.message ?: "não foi possível responder"}" } } else withContext(Dispatchers.IO) { sendToGateway(message, provider, conversationId) }
-                                lines.add(ChatLine("NEXUS", result))
-                                if (speakReplies && ttsReady) {
-                                    tts.language = Locale("pt", "BR")
-                                    tts.speak(result, TextToSpeech.QUEUE_FLUSH, null, "nexus-reply")
+                                try {
+                                    val result = withContext(Dispatchers.IO) { sendToGateway(message, provider, conversationId) }
+                                    lines.add(ChatLine("NEXUS", result))
+                                    if (speakReplies && ttsReady) {
+                                        tts.language = Locale("pt", "BR")
+                                        tts.speak(result, TextToSpeech.QUEUE_FLUSH, null, "nexus-reply")
+                                    }
+                                } catch (e: Exception) {
+                                    lines.add(ChatLine("NEXUS", "Falha ao consultar o motor: ${e.localizedMessage ?: "erro inesperado"}. Tente novamente."))
+                                } finally {
+                                    busy = false
                                 }
-                                busy = false
                             }
                         }
                     },

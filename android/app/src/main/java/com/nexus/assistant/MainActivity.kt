@@ -1,6 +1,7 @@
 package com.nexus.assistant
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -42,6 +43,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import java.util.UUID
 
 private val Night = Color(0xFF050914)
 private val Cyan = Color(0xFF24D9FF)
@@ -60,6 +62,12 @@ private data class ChatLine(val author: String, val text: String)
 @Composable
 private fun NexusScreen() {
     val context = LocalContext.current
+    val conversationId = remember {
+        val prefs = context.getSharedPreferences("nexus_install", Context.MODE_PRIVATE)
+        prefs.getString("conversation_id", null) ?: UUID.randomUUID().toString().also {
+            prefs.edit().putString("conversation_id", it).apply()
+        }
+    }
     var prompt by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var provider by remember { mutableStateOf("auto") }
@@ -227,7 +235,7 @@ private fun NexusScreen() {
                             prompt = ""
                             busy = true
                             scope.launch {
-                                val result = withContext(Dispatchers.IO) { sendToGateway(message, provider) }
+                                val result = withContext(Dispatchers.IO) { sendToGateway(message, provider, conversationId) }
                                 lines.add(ChatLine("NEXUS", result))
                                 if (speakReplies && ttsReady) {
                                     tts.language = Locale("pt", "BR")
@@ -248,7 +256,7 @@ private fun NexusScreen() {
     }
 }
 
-private fun sendToGateway(message: String, mode: String): String {
+private fun sendToGateway(message: String, mode: String, conversationId: String): String {
     val base = BuildConfig.NEXUS_API_URL.trim().trimEnd('/')
     if (base.isBlank()) return "Gateway não configurado. Defina NEXUS_API_URL na compilação e gere o APK novamente."
     var connection: HttpURLConnection? = null
@@ -261,7 +269,7 @@ private fun sendToGateway(message: String, mode: String): String {
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("X-Nexus-Token", BuildConfig.NEXUS_CLIENT_TOKEN)
         }
-        val body = JSONObject().put("message", message).put("mode", mode).toString()
+        val body = JSONObject().put("message", message).put("mode", mode).put("conversation_id", conversationId).toString()
         connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream

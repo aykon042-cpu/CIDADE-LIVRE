@@ -3,7 +3,9 @@ plugins {
  id("org.jetbrains.kotlin.android")
  id("org.jetbrains.kotlin.plugin.compose")
 }
-val nexusApiUrl = providers.gradleProperty("NEXUS_API_URL").orElse("").get().replace("\\", "\\\\").replace("\"", "\\\"")
+fun escapedProperty(name: String) = providers.gradleProperty(name).orElse("").get().replace("\\", "\\\\").replace("\"", "\\\"")
+val nexusApiUrl = escapedProperty("NEXUS_API_URL")
+val nexusClientToken = escapedProperty("NEXUS_CLIENT_TOKEN")
 android {
  namespace = "com.nexus.assistant"
  compileSdk = 35
@@ -11,9 +13,10 @@ android {
   applicationId = "com.nexus.assistant"
   minSdk = 26
   targetSdk = 35
-  versionCode = 2
-  versionName = "0.2.0"
+  versionCode = 3
+  versionName = "0.3.0"
   buildConfigField("String", "NEXUS_API_URL", "\"$nexusApiUrl\"")
+  buildConfigField("String", "NEXUS_CLIENT_TOKEN", "\"$nexusClientToken\"")
  }
  buildFeatures { compose = true; buildConfig = true }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

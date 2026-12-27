@@ -22,7 +22,8 @@ jobs:
         working-directory: android
         env:
           NEXUS_API_URL: ${{ secrets.NEXUS_API_URL }}
-        run: gradle --no-daemon assembleDebug -PNEXUS_API_URL="$NEXUS_API_URL"
+          NEXUS_CLIENT_TOKEN: ${{ secrets.NEXUS_CLIENT_TOKEN }}
+        run: gradle --no-daemon assembleDebug -PNEXUS_API_URL="$NEXUS_API_URL" -PNEXUS_CLIENT_TOKEN="$NEXUS_CLIENT_TOKEN"
       - uses: actions/upload-artifact@v4
         with:
           name: NEXUS-debug-apk

@@ -54,3 +54,8 @@ NEXUS local AI build: LiteRT-LM integration is under CI validation.
 ## NEXUS Android AI routing
 
 The Android app routes chat through the authenticated NEXUS Gateway. Experimental on-device Qwen download mode was removed because it was not a verified supported runtime; provider availability is reported by the gateway.
+
+
+## Android agent base
+
+The separate LLMDroid automation client is pinned at [`android/llmdroid`](android/llmdroid). See [the integration and setup guide](docs/LLMDROID_INTEGRATION.md) before installing or distributing it.

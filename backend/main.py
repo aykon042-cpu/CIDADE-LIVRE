@@ -3,12 +3,13 @@ import json
 import os
 import re
 import time
+import secrets
 from collections import defaultdict, deque
 from typing import Literal
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from fastapi import FastAPI, Header, HTTPException, Request as FastAPIRequest
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request as FastAPIRequest, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -306,3 +307,57 @@ def compatible_chat_completions(
             "finish_reason": "stop",
         }],
     }
+
+ 
+@app.post("/v1/audio/transcriptions")
+def nexus_audio_transcription(
+    request: FastAPIRequest,
+    file: UploadFile = File(...),
+    model: str = Form(default="whisper-1"),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+):
+    """Portuguese speech-to-text proxy; the OpenAI key stays on Render."""
+    scheme, _, supplied_token = (authorization or "").partition(" ")
+    if scheme.lower() != "bearer":
+        supplied_token = ""
+    authorize_and_limit(request, supplied_token)
+
+    audio = file.file.read(25 * 1024 * 1024 + 1)
+    if not audio or len(audio) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Áudio vazio ou maior que 25 MB.")
+    key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not key:
+        raise HTTPException(status_code=503, detail="Transcrição não configurada no servidor.")
+
+    boundary = "----NEXUS" + secrets.token_hex(16)
+    filename = (file.filename or "audio.wav").replace('"', "")
+    content_type = file.content_type or "audio/wav"
+    parts = [
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n".encode(),
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\npt\r\n".encode(),
+        (
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
+            f"filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n"
+        ).encode() + audio + b"\r\n",
+        f"--{boundary}--\r\n".encode(),
+    ]
+    req = Request(
+        "https://api.openai.com/v1/audio/transcriptions",
+        data=b"".join(parts),
+        headers={
+            "Authorization": "Bearer " + key,
+            "Content-Type": "multipart/form-data; boundary=" + boundary,
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(req, timeout=90) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Serviço de transcrição respondeu HTTP {exc.code}.") from exc
+    except (URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=502, detail="Falha ao transcrever o áudio.") from exc
+    text = result.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise HTTPException(status_code=502, detail="A transcrição retornou vazia.")
+    return {"text": text}

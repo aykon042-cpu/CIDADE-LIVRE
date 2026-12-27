@@ -101,6 +101,7 @@ private fun sendToGateway(message:String, mode:String):String {
   connection=(URL("$base/v1/chat").openConnection() as HttpURLConnection).apply {
    requestMethod="POST"; connectTimeout=15000; readTimeout=60000; doOutput=true
    setRequestProperty("Content-Type","application/json; charset=utf-8")
+   setRequestProperty("X-Nexus-Token", BuildConfig.NEXUS_CLIENT_TOKEN)
   }
   val body=JSONObject().put("message",message).put("mode",mode).toString()
   connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }

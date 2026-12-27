@@ -4,7 +4,7 @@ plugins {
  id("org.jetbrains.kotlin.plugin.compose")
 }
 fun escapedProperty(name: String) = providers.gradleProperty(name).orElse("").get().replace("\\", "\\\\").replace("\"", "\\\"")
-val nexusApiUrl = escapedProperty("NEXUS_API_URL")
+val nexusApiUrl = escapedProperty("NEXUS_API_URL").ifBlank { "https://nexus-gateway-5ws9.onrender.com" }
 val nexusClientToken = escapedProperty("NEXUS_CLIENT_TOKEN")
 android {
  namespace = "com.nexus.assistant"

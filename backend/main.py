@@ -18,7 +18,7 @@ app.add_middleware(
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=12000)
-    mode: Literal["auto", "gemini", "openai", "custom"] = "auto"
+    mode: Literal["auto", "openjarvis", "gemini", "openai", "custom"] = "auto"
 
 class ChatResponse(BaseModel):
     reply: str
@@ -70,17 +70,26 @@ def gemini(message):
         raise HTTPException(status_code=502, detail="Resposta inesperada do Gemini.")
 
 def compatible(message, provider):
-    if provider == "openai":
+    if provider == "openjarvis":
+        key = os.getenv("OPENJARVIS_API_KEY", "").strip()
+        base = os.getenv("OPENJARVIS_BASE_URL", "").rstrip("/")
+        model = os.getenv("OPENJARVIS_MODEL", "").strip()
+        if not base or not model:
+            raise RuntimeError("OpenJarvis não configurado")
+        headers = {"Authorization": "Bearer " + key} if key else {}
+    elif provider == "openai":
         key = os.getenv("OPENAI_API_KEY", "").strip()
         base = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
         model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        headers = {"Authorization": "Bearer " + key}
     else:
         key = os.getenv("CUSTOM_API_KEY", "").strip()
         base = os.getenv("CUSTOM_BASE_URL", "").rstrip("/")
         model = os.getenv("CUSTOM_MODEL", "").strip()
-    if not key or not base or not model:
+        headers = {"Authorization": "Bearer " + key}
+    if provider != "openjarvis" and (not key or not base or not model):
         raise RuntimeError(f"{provider} não configurado")
-    data = post_json(base + "/chat/completions", {"model": model, "messages": [{"role": "user", "content": message}]}, {"Authorization": "Bearer " + key})
+    data = post_json(base + "/chat/completions", {"model": model, "messages": [{"role": "user", "content": message}], "stream": False}, headers)
     try:
         return data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError):
@@ -96,12 +105,12 @@ def health():
 
 @app.get("/v1/providers")
 def providers():
-    return {"gemini": bool(os.getenv("GEMINI_API_KEY")), "openai": bool(os.getenv("OPENAI_API_KEY")), "custom": bool(os.getenv("CUSTOM_API_KEY") and os.getenv("CUSTOM_BASE_URL") and os.getenv("CUSTOM_MODEL"))}
+    return {"openjarvis": bool(os.getenv("OPENJARVIS_BASE_URL") and os.getenv("OPENJARVIS_MODEL")), "gemini": bool(os.getenv("GEMINI_API_KEY")), "openai": bool(os.getenv("OPENAI_API_KEY")), "custom": bool(os.getenv("CUSTOM_API_KEY") and os.getenv("CUSTOM_BASE_URL") and os.getenv("CUSTOM_MODEL"))}
 
 @app.post("/v1/chat", response_model=ChatResponse)
 def chat(payload: ChatRequest, request: FastAPIRequest, nexus_token: str | None = Header(default=None, alias="X-Nexus-Token")):
     authorize_and_limit(request, nexus_token)
-    order = [payload.mode] if payload.mode != "auto" else ["gemini", "openai", "custom"]
+    order = [payload.mode] if payload.mode != "auto" else ["openjarvis", "gemini", "openai", "custom"]
     errors = []
     for name in order:
         try:
@@ -110,5 +119,5 @@ def chat(payload: ChatRequest, request: FastAPIRequest, nexus_token: str | None 
         except RuntimeError as exc:
             errors.append(str(exc))
     if payload.mode == "auto":
-        raise HTTPException(status_code=503, detail="Nenhum provedor de IA configurado.")
-    raise HTTPException(status_code=503, detail="Provedor de IA indisponível ou não configurado.")
+        raise HTTPException(status_code=503, detail="Nenhum motor de IA configurado.")
+    raise HTTPException(status_code=503, detail="Motor de IA indisponível ou não configurado.")

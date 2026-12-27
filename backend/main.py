@@ -1,63 +1,112 @@
-import os, json
+import os, json, hmac, time
+from collections import defaultdict, deque
 from typing import Literal
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header, Request as FastAPIRequest
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-app=FastAPI(title="NEXUS Gateway",version="0.2.0")
-app.add_middleware(CORSMiddleware,allow_origins=os.getenv("CORS_ORIGINS","*").split(","),allow_credentials=False,allow_methods=["GET","POST"],allow_headers=["Content-Type","Authorization"])
+app = FastAPI(title="NEXUS Gateway", version="0.3.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=os.getenv("CORS_ORIGINS", "*").split(","),
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "Authorization", "X-Nexus-Token"],
+)
 
 class ChatRequest(BaseModel):
- message:str=Field(min_length=1,max_length=12000)
- mode:Literal["auto","gemini","openai","custom"]="auto"
-class ChatResponse(BaseModel):
- reply:str
- provider:str
- configured:bool
+    message: str = Field(min_length=1, max_length=12000)
+    mode: Literal["auto", "gemini", "openai", "custom"] = "auto"
 
-def post_json(url,payload,headers=None):
- req=Request(url,data=json.dumps(payload).encode(),headers={"Content-Type":"application/json",**(headers or {})},method="POST")
- try:
-  with urlopen(req,timeout=55) as response: return json.loads(response.read().decode())
- except HTTPError as exc: raise HTTPException(status_code=502,detail="Erro do provedor: "+exc.read().decode(errors="replace")[:800])
- except (URLError,TimeoutError) as exc: raise HTTPException(status_code=502,detail=f"Falha de conexão: {exc}")
+class ChatResponse(BaseModel):
+    reply: str
+    provider: str
+    configured: bool
+
+# Lightweight per-process throttle. For multi-instance production, use a shared store.
+_requests = defaultdict(deque)
+RATE_LIMIT = 20
+RATE_WINDOW = 60
+
+def authorize_and_limit(request: FastAPIRequest, supplied_token: str | None):
+    expected = os.getenv("NEXUS_CLIENT_TOKEN", "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="Gateway ainda não foi configurado.")
+    if not supplied_token or not hmac.compare_digest(supplied_token, expected):
+        raise HTTPException(status_code=401, detail="Acesso não autorizado.")
+    ip = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    bucket = _requests[ip]
+    while bucket and now - bucket[0] > RATE_WINDOW:
+        bucket.popleft()
+    if len(bucket) >= RATE_LIMIT:
+        raise HTTPException(status_code=429, detail="Limite temporário de solicitações atingido.")
+    bucket.append(now)
+
+def post_json(url, payload, headers=None):
+    req = Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", **(headers or {})}, method="POST")
+    try:
+        with urlopen(req, timeout=55) as response:
+            return json.loads(response.read().decode())
+    except HTTPError:
+        raise HTTPException(status_code=502, detail="O provedor de IA retornou um erro.")
+    except (URLError, TimeoutError):
+        raise HTTPException(status_code=502, detail="Falha de conexão com o provedor de IA.")
 
 def gemini(message):
- key=os.getenv("GEMINI_API_KEY","").strip()
- if not key: raise RuntimeError("GEMINI_API_KEY ausente")
- model=os.getenv("GEMINI_MODEL","gemini-2.0-flash")
- url=f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
- data=post_json(url,{"contents":[{"parts":[{"text":message}]}]})
- try: return data["candidates"][0]["content"]["parts"][0]["text"]
- except (KeyError,IndexError,TypeError): raise HTTPException(status_code=502,detail="Resposta inesperada do Gemini")
+    key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("Gemini não configurado")
+    model = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+    data = post_json(url, {"contents": [{"parts": [{"text": message}]}]})
+    try:
+        return data["candidates"][0]["content"]["parts"][0]["text"]
+    except (KeyError, IndexError, TypeError):
+        raise HTTPException(status_code=502, detail="Resposta inesperada do Gemini.")
 
-def compatible(message,provider):
- if provider=="openai":
-  key=os.getenv("OPENAI_API_KEY","").strip(); base=os.getenv("OPENAI_BASE_URL","https://api.openai.com/v1").rstrip("/"); model=os.getenv("OPENAI_MODEL","gpt-4o-mini")
- else:
-  key=os.getenv("CUSTOM_API_KEY","").strip(); base=os.getenv("CUSTOM_BASE_URL","").rstrip("/"); model=os.getenv("CUSTOM_MODEL","").strip()
- if not key or not base or not model: raise RuntimeError(f"Configuração de {provider} ausente")
- data=post_json(base+"/chat/completions",{"model":model,"messages":[{"role":"user","content":message}]},{"Authorization":"Bearer "+key})
- try: return data["choices"][0]["message"]["content"]
- except (KeyError,IndexError,TypeError): raise HTTPException(status_code=502,detail=f"Resposta inesperada de {provider}")
+def compatible(message, provider):
+    if provider == "openai":
+        key = os.getenv("OPENAI_API_KEY", "").strip()
+        base = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+        model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    else:
+        key = os.getenv("CUSTOM_API_KEY", "").strip()
+        base = os.getenv("CUSTOM_BASE_URL", "").rstrip("/")
+        model = os.getenv("CUSTOM_MODEL", "").strip()
+    if not key or not base or not model:
+        raise RuntimeError(f"{provider} não configurado")
+    data = post_json(base + "/chat/completions", {"model": model, "messages": [{"role": "user", "content": message}]}, {"Authorization": "Bearer " + key})
+    try:
+        return data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        raise HTTPException(status_code=502, detail=f"Resposta inesperada de {provider}.")
 
 @app.get("/")
-def root(): return {"service":"NEXUS Gateway","health":"/health","docs":"/docs"}
+def root():
+    return {"service": "NEXUS Gateway", "health": "/health"}
+
 @app.get("/health")
-def health(): return {"status":"ok","service":"nexus-gateway","version":app.version}
+def health():
+    return {"status": "ok", "service": "nexus-gateway", "version": app.version}
+
 @app.get("/v1/providers")
 def providers():
- return {"gemini":bool(os.getenv("GEMINI_API_KEY")),"openai":bool(os.getenv("OPENAI_API_KEY")),"custom":bool(os.getenv("CUSTOM_API_KEY") and os.getenv("CUSTOM_BASE_URL") and os.getenv("CUSTOM_MODEL"))}
-@app.post("/v1/chat",response_model=ChatResponse)
-def chat(payload:ChatRequest):
- order=[payload.mode] if payload.mode!="auto" else ["gemini","openai","custom"]
- errors=[]
- for name in order:
-  try:
-   answer=gemini(payload.message) if name=="gemini" else compatible(payload.message,name)
-   return ChatResponse(reply=answer,provider=name,configured=True)
-  except RuntimeError as exc: errors.append(str(exc))
- if payload.mode=="auto": raise HTTPException(status_code=503,detail="Nenhum provedor configurado. "+"; ".join(errors))
- raise HTTPException(status_code=503,detail="Provedor indisponível. "+"; ".join(errors))
+    return {"gemini": bool(os.getenv("GEMINI_API_KEY")), "openai": bool(os.getenv("OPENAI_API_KEY")), "custom": bool(os.getenv("CUSTOM_API_KEY") and os.getenv("CUSTOM_BASE_URL") and os.getenv("CUSTOM_MODEL"))}
+
+@app.post("/v1/chat", response_model=ChatResponse)
+def chat(payload: ChatRequest, request: FastAPIRequest, nexus_token: str | None = Header(default=None, alias="X-Nexus-Token")):
+    authorize_and_limit(request, nexus_token)
+    order = [payload.mode] if payload.mode != "auto" else ["gemini", "openai", "custom"]
+    errors = []
+    for name in order:
+        try:
+            answer = gemini(payload.message) if name == "gemini" else compatible(payload.message, name)
+            return ChatResponse(reply=answer, provider=name, configured=True)
+        except RuntimeError as exc:
+            errors.append(str(exc))
+    if payload.mode == "auto":
+        raise HTTPException(status_code=503, detail="Nenhum provedor de IA configurado.")
+    raise HTTPException(status_code=503, detail="Provedor de IA indisponível ou não configurado.")

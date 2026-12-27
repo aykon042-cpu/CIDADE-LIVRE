@@ -49,3 +49,8 @@ Cadastre os secrets `NEXUS_API_URL` (URL HTTPS do backend) e `NEXUS_CLIENT_TOKEN
 
 
 NEXUS local AI build: LiteRT-LM integration is under CI validation.
+
+
+## NEXUS Android AI routing
+
+The Android app routes chat through the authenticated NEXUS Gateway. Experimental on-device Qwen download mode was removed because it was not a verified supported runtime; provider availability is reported by the gateway.
